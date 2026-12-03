@@ -5,7 +5,7 @@ use std::{
 };
 
 use atty::Stream;
-use color_eyre::{Report, Result, owo_colors::OwoColorize};
+use color_eyre::{Report, Result, eyre::ensure, owo_colors::OwoColorize};
 use futures_util::{Future, StreamExt, stream::FuturesUnordered};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 
@@ -112,18 +112,42 @@ impl ProgressIndicator {
         F: Future<Output = Result<M>>,
         M: TaskMessage,
     {
-        items
+        let _ = self.try_map_tasks(items, message, task).await;
+    }
+
+    /// Display each outcome without cancelling other jobs when one fails.
+    pub async fn try_map_tasks<T, F, M>(
+        &self,
+        items: impl IntoIterator<Item = T>,
+        message: impl Into<Cow<'static, str>> + Clone,
+        task: impl Fn(T, ProgressBar) -> F,
+    ) -> Result<()>
+    where
+        T: ToString,
+        F: Future<Output = Result<M>>,
+        M: TaskMessage,
+    {
+        let mut tasks = items
             .into_iter()
             .map(|item| (self.task(item.to_string(), true), item))
             .map(|(progress, item)| {
                 progress.enable_steady_tick();
                 progress.set_message(message.clone());
                 let future = task(item, progress.progress.clone());
-                async move { progress.finish_with(future.await.as_ref()) }
+                async move {
+                    let result = future.await;
+                    progress.finish_with(result.as_ref());
+                    result.is_err()
+                }
             })
-            .collect::<FuturesUnordered<_>>()
-            .collect::<Vec<_>>()
-            .await;
+            .collect::<FuturesUnordered<_>>();
+        let total = tasks.len();
+        let mut failures = 0;
+        while let Some(failed) = tasks.next().await {
+            failures += usize::from(failed);
+        }
+        ensure!(failures == 0, "{failures} of {total} tasks failed");
+        Ok(())
     }
 }
 
@@ -178,5 +202,28 @@ impl Task {
             Ok(message) => self.finish_with_success(message),
             Err(report) => self.finish_with_error(report),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn failing_task_does_not_cancel_other_jobs() {
+        let completed = &Cell::new(false);
+        let failure = ProgressIndicator::new()
+            .try_map_tasks([false, true], "Working...", |succeeds, _| async move {
+                ensure!(succeeds, "test failure");
+                tokio::task::yield_now().await;
+                completed.set(true);
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        assert!(completed.get());
+        assert_eq!(failure.to_string(), "1 of 2 tasks failed");
     }
 }

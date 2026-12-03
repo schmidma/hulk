@@ -1,0 +1,149 @@
+#!/bin/busybox sh
+# Base-root init, selected by the initramfs via init=/usr/lib/hulks/overlay-init.
+[ "$$" = 1 ] || { echo 'overlay-init requires PID 1' >&2; exit 1; }
+box=/bin/busybox
+phase='opening console'
+recover() {
+    set +e
+    export PATH=${box%/*}:$PATH
+    printf 'HULKs overlay: %s failed (status %s); staying in recovery\n' "$phase" "$1" >&2
+    while :; do "$box" sh -i; done
+}
+trap 'recover "$?"' 0
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+set -eu
+exec </dev/console >/dev/console 2>&1
+umask 022
+
+die() { echo "HULKs overlay: $*" >&2; exit 1; }
+bb() { "$box" "$@"; }
+plain_dir() { [ -d "$1" ] && [ ! -L "$1" ] || die "expected plain directory: $1"; }
+ensure_dir() {
+    if [ ! -e "$1" ] && [ ! -L "$1" ]; then bb mkdir -m "$2" "$1"; fi
+    plain_dir "$1"
+}
+
+data=/var/lib/hulks/overlay
+stage=$data/staging
+root=$stage/root
+runtime=/run/hulks/overlay
+park=$runtime/old-root
+
+phase='checking initramfs mounts'
+[ "$(findmnt -nro FSTYPE,FSROOT --mountpoint /)" = 'ext4 /' ] || die 'expected ext4 filesystem root'
+case ,$(findmnt -nro VFS-OPTIONS --mountpoint /), in *,rw,*) ;; *) die 'root not writable';; esac
+for dir in /dev /proc /sys /run; do
+    plain_dir "$dir"
+    findmnt -n --mountpoint "$dir" >/dev/null || die "not a mount: $dir"
+done
+[ "$(findmnt -nro FSTYPE --mountpoint /run)" = tmpfs ] || die 'expected tmpfs on /run'
+bb mount --make-rprivate /
+
+phase='checking persistent backing'
+plain_dir /var
+plain_dir /var/lib
+# Refuse mounts anywhere along the path from /, or inside the backing tree.
+awk -v data="$data" '
+    $5 != "/" && (index(data "/", $5 "/") == 1 || index($5, data "/") == 1) {exit 1}
+' /proc/self/mountinfo || die "unexpected mount along or inside $data"
+plain_dir /var/lib/hulks
+plain_dir "$data"
+# The caller publishes one newline-terminated name after preparing both directories.
+selector=$data/selected
+[ -f "$selector" ] && [ ! -L "$selector" ] || die "expected plain selector file: $selector"
+exec 3<"$selector"
+bytes=$(bb stat -Lc %s /proc/self/fd/3)
+[ "$bytes" -le 65 ] || die 'layer selector too long'
+IFS= read -r selected <&3 || die 'expected newline-terminated layer selector'
+exec 3<&-
+readonly selected
+case $selected in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) die 'invalid layer name';; esac
+# read stops at the first newline and ash cannot represent NUL in a variable.
+[ "$bytes" -eq "$((${#selected} + 1))" ] || die 'expected exactly one layer name'
+layer=$data/layers/$selected
+plain_dir "$data/layers"
+plain_dir "$layer"
+plain_dir "$layer/upper"
+plain_dir "$layer/work"
+ensure_dir "$stage" 700
+entry=$(find "$stage" -mindepth 1 -maxdepth 1 -print -quit)
+[ -z "$entry" ] || die "staging directory not empty: $stage"
+
+phase='preparing static toolbox and read-only lower'
+bb mount -t tmpfs -o size=32m,mode=700,exec,nodev,nosuid tmpfs "$stage"
+bb mkdir "$stage/bin" "$stage/lower" "$root"
+bb cp "$box" "$stage/bin/busybox"
+# With no loader or libraries here, success proves the copy can run alone.
+bb chroot "$stage" /bin/busybox sh -c ':'
+box=$stage/bin/busybox
+bb mount -o bind / "$stage/lower"
+bb mount -o remount,bind,ro "$stage/lower" "$stage/lower"
+case ,$(findmnt -nro VFS-OPTIONS --mountpoint "$stage/lower"), in *,ro,*) ;; *) die 'lower bind not read-only';; esac
+case ,$(findmnt -nro FS-OPTIONS --mountpoint /), in *,rw,*) ;; *) die 'ext4 not writable';; esac
+
+phase='mounting merged root'
+bb mount -t overlay -o "lowerdir=$stage/lower,upperdir=$layer/upper,workdir=$layer/work" overlay "$root"
+case ,$(findmnt -nro FS-OPTIONS --mountpoint "$root"), in *,rw,*) ;; *) die 'overlay root is not writable';; esac
+for dir in /var /var/lib /var/lib/hulks "$data" /dev /proc /sys /run; do plain_dir "$root$dir"; done
+bb mount -t tmpfs -o ro,size=4k,mode=000 tmpfs "$root$data"
+
+phase='preparing runtime mounts'
+ensure_dir /run/hulks 755
+[ "$(findmnt -nro TARGET --target /run/hulks)" = /run ] || die 'unexpected mount on /run/hulks'
+bb mkdir -m 700 "$runtime"
+bb mkdir "$runtime/rescue" "$park"
+bb mount -o bind "$stage/bin" "$runtime/rescue"
+# Keep the empty ext4 staging directory visible to late shutdown. systemd
+# preserves /run/initramfs mounts until it can remount their superblocks
+# read-only; this bind exposes neither the base tree nor upper/work.
+ensure_dir /run/initramfs 755
+ensure_dir /run/initramfs/hulks 700
+bb mkdir -m 700 /run/initramfs/hulks/overlay
+bb mount -o bind "$stage/lower$stage" /run/initramfs/hulks/overlay
+
+phase='transferring initramfs mounts'
+for dir in dev proc sys run; do bb mount -o move "/$dir" "$root/$dir"; done
+
+phase='pivoting to merged root'
+cd "$root"
+bb pivot_root . "${park#/}"
+box=$runtime/rescue/busybox
+cd /
+# OverlayFS retains its own references to lower, upper and work.
+phase='detaching base root'
+bb umount -l "$park"
+
+phase='checking merged /etc/fstab'
+# Only the K1 base root record needs suppressing. Leave empty tables alone;
+# don't silently disable unrelated mounts or change either persistent layer.
+plain_dir /etc
+[ ! -L /etc/fstab ] || die 'expected a regular /etc/fstab, not a symlink'
+if [ -e /etc/fstab ]; then
+    [ -f /etc/fstab ] || die 'expected a regular /etc/fstab'
+    # shellcheck disable=SC2016 # $2 is the fstab target field.
+    table=$(bb awk '
+        /^[ \t]*#/ {next}
+        {sub(/[ \t]+#.*/, "")}
+        !NF {next}
+        NF >= 4 && NF <= 6 && $2 == "/" && !root {root = 1; next}
+        {exit 1}
+        END {if (root) print "root"}
+    ' /etc/fstab) || die 'unsupported /etc/fstab; expected at most one root mount record'
+    if [ "$table" = root ]; then
+        : > "$runtime/fstab"
+        bb mount -o bind "$runtime/fstab" /etc/fstab
+        bb mount -o remount,bind,ro /etc/fstab /etc/fstab
+    fi
+fi
+
+phase='checking systemd before handoff'
+# BusyBox ash can retry an invalid executable (ENOEXEC) as a shell script,
+# replacing itself and losing our recovery trap. Probe in a child first,
+# while PID 1 can still recover; the trusted init must not change before exec.
+# Set argv[0] to "systemd" so the child runs the version query rather than
+# entering systemd's init/telinit compatibility mode outside PID 1.
+# shellcheck disable=SC3038 # exec -a is supported by our required BusyBox ash.
+version=$(exec -a systemd /sbin/init --version) || die 'systemd version probe failed'
+case $version in 'systemd '[0-9]*) ;; *) die 'unexpected systemd version output';; esac
+phase='executing /sbin/init'
+exec /sbin/init "$@"

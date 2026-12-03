@@ -50,6 +50,8 @@
         fileset = pkgs.lib.fileset.unions [
           (craneLibrary.fileset.commonCargoSources ./.)
           ./crates/hsl_network_messages/headers/RoboCupGameControlData.hpp
+          ./tools/k1-setup/overlay-init
+          ./tools/pepsi/src/boot/remote.py
           ./tools/pepsi/src/install-hulks-bundle.sh
           ./tools/pepsi/src/gammaray
           ./tools/run-nix-shell

@@ -1,7 +1,6 @@
 # Remote Control
 
-`./pepsi gammaray <robot>` disables the Booster controller services for HULK remote control.
-`./pepsi boosterize <robot>` restores the Booster services and enables and starts `joystick_ros2`.
+To use HULK remote control on a K1, [provision a fresh HULKs environment](pepsi.md#fresh-hulks-provisioning) and upload HULK. To return to the Jetson base, follow [Boot selection and recovery](pepsi.md#boot-selection-and-recovery).
 
 ## Controls
 
@@ -23,24 +22,4 @@ Remote control cannot override `Damping`, `Prepare`, or `Stop`.
 | Analog triggers, L2/LT and R2/RT | Unbound |
 | Right stick up/down | Unbound |
 
-## Restore Booster Controls
-
-Gammaray patches Booster's startup script to keep an existing runtime configuration.
-Booster's platform defaults are initialized only when `/etc/booster/config/containerd/config.yaml` is missing or empty.
-The patch is applied in the overlay and rejects unrecognized startup scripts.
-
-Gammaray uses `bdb` to disable:
-
-- `remote_controller` and `ros.agent_manager`
-- all services in the `perception` container except `battery_daemon`, including `audio`
-- all X5 services, including the left and right hand ROS bridges in the `motion` container
-
-It also removes the `battery_daemon` dependency on `audio` and the `server.motion` dependency on `server.perception`.
-The draft is validated and applied through `bdb`, then `booster-daemon` is restarted to load the saved configuration into the live service list.
-The settings survive daemon restarts and robot reboots.
-Older template overrides in the overlay are replaced with the vendor template from the underlying installation.
-No complete Booster configuration is stored in the repository or transferred from the host.
-
-Boosterize deliberately regenerates the runtime configuration from Booster's template and platform defaults to restore manufacturer services and dependencies.
-It also enables and starts `joystick_ros2`; gammaray disables and stops it.
-After a firmware update replaces the startup script, run gammaray again to reapply the patch.
+Provisioning disables Booster's built-in remote controller and other conflicting services; see the Pepsi provisioning section for the workflow.

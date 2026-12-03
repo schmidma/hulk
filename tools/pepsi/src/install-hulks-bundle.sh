@@ -50,18 +50,6 @@ rootfs_overlay="$root/share/hulk-runtime/rootfs_overlay"
 test -d "$rootfs_overlay/etc"
 test -d "$rootfs_overlay/usr"
 
-for unit in hulk.service hulk-runtime.service zenoh-bridge-dds.service zenohd.service jetson-clocks-refresh.timer; do
-    if systemctl cat "$unit" >/dev/null 2>&1; then
-        systemctl stop "$unit"
-    fi
-done
-
-rm -f /etc/containers/systemd/hulk-runtime.container /etc/containers/containers.conf.d/90-nix-runtime.conf
-for link in /etc/systemd/system-generators/podman-system-generator /usr/local/bin/podman; do
-    case $(readlink "$link" || true) in
-        /nix/var/nix/profiles/hulks/*) rm "$link" ;;
-    esac
-done
 "$nix_bin/nix-env" --profile /nix/var/nix/profiles/hulks --set "$root"
 getent group zenohd >/dev/null || groupadd --system zenohd
 id zenohd >/dev/null 2>&1 || useradd --system --gid zenohd --home-dir /var/lib/zenoh --shell /usr/sbin/nologin zenohd

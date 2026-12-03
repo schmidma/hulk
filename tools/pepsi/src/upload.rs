@@ -12,6 +12,7 @@ use robot::{Robot, SystemctlAction};
 use tempfile::tempdir;
 
 use crate::{
+    boot,
     cargo::{self, build, cargo, environment::EnvironmentArguments},
     gammaray::CommandExt,
     progress_indicator::{ProgressIndicator, Task},
@@ -78,6 +79,20 @@ pub(super) async fn check_hulk_candidate(
     repository: &Repository,
     upload_directory: &Path,
 ) -> Result<()> {
+    let overlay = robot
+        .ssh_to_robot()?
+        .arg(boot::writable_overlay_check())
+        .output()
+        .await
+        .wrap_err("failed to check for a writable HULKs overlay")?;
+    if !overlay.status.success() {
+        bail!(
+            "upload requires a writable HULKs overlay; run pepsi gammaray first (check exited with {}): {}",
+            overlay.status,
+            String::from_utf8_lossy(&overlay.stderr).trim_end()
+        );
+    }
+
     check_robot_runtime(robot, repository).await?;
     let ort = robot
         .ssh_to_robot()?

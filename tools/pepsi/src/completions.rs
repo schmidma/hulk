@@ -73,31 +73,36 @@ fn dynamic_completions(shell: Shell, static_completions: String, command: &Comma
         Shell::Fish => {
             print!("{static_completions}");
 
-            if let Some(overlay) = command.find_subcommand("overlay")
-                && let Some(action) = overlay.get_arguments().find(|arg| arg.get_id() == "action")
+            if let Some(set_default) = command
+                .find_subcommand("boot")
+                .and_then(|boot| boot.find_subcommand("set-default"))
+                && let Some(target) = set_default
+                    .get_arguments()
+                    .find(|arg| arg.get_id() == "target")
             {
-                let values = action.get_possible_values();
-                let actions = values
+                let values = target.get_possible_values();
+                let targets = values
                     .iter()
-                    .flat_map(|value| value.get_name_and_aliases())
+                    .map(|value| value.get_name())
                     .collect::<Vec<_>>()
                     .join(" ");
-                for name in std::iter::once(overlay.get_name()).chain(overlay.get_all_aliases()) {
-                    println!(
-                        "complete -c pepsi -n \"__fish_pepsi_using_subcommand {name}; \
-                             and not __fish_seen_subcommand_from {actions}\" \
-                             -f -a \"{actions}\""
-                    );
-                    println!(
-                        "complete -c pepsi -n \"__fish_pepsi_using_subcommand {name}; \
-                             and __fish_seen_subcommand_from {actions}\" \
-                             -f -a \"({robot_completion_command})\""
-                    );
-                }
+                println!(
+                    "complete -c pepsi -n \"__fish_pepsi_using_subcommand boot; \
+                         and __fish_seen_subcommand_from set-default; \
+                         and not __fish_seen_subcommand_from {targets}\" \
+                         -f -a \"{targets}\""
+                );
+                println!(
+                    "complete -c pepsi -n \"__fish_pepsi_using_subcommand boot; \
+                         and __fish_seen_subcommand_from set-default; \
+                         and __fish_seen_subcommand_from {targets}\" \
+                         -f -a \"({robot_completion_command})\""
+                );
             }
 
-            const ROBOT_COMPLETION_SUBCOMMANDS: [(&str, &str); 18] = [
+            const ROBOT_COMPLETION_SUBCOMMANDS: [(&str, &str); 19] = [
                 ("aliveness", ""),
+                ("boot", "status"),
                 ("gammaray", ""),
                 ("hulk", ""),
                 ("logs", "delete"),

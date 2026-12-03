@@ -1,12 +1,5 @@
 set -euo pipefail
 
-mode="$1"
-case "$mode" in
-    enable|disable) ;;
-    *) echo "Expected enable or disable" >&2; exit 1 ;;
-esac
-
-preserve_booster_config /opt/booster/bin/script/boot
 source /opt/booster/env/containerd.env
 bdb=(/opt/booster/bin/bdb --port "$BOOSTER_CONTAINERD_GATEWAY_PORT")
 
@@ -25,19 +18,11 @@ wait_for_config() {
     done
 }
 
-# Run the patched startup before editing the draft, including on first setup.
-# Boosterize deliberately requests fresh platform defaults.
-if [[ "$mode" == enable ]]; then
-    systemctl stop booster-daemon
-    if [[ -f /etc/booster/config/containerd/config.yaml ]]; then
-        cp --preserve=mode,ownership /etc/booster/config/containerd/config.yaml /etc/booster/config/containerd/config.yaml.before-boosterize
-        rm /etc/booster/config/containerd/config.yaml
-    fi
-fi
-systemctl restart booster-daemon
-wait_for_config
-
-if [[ "$mode" == disable ]]; then
+configure_manufacturer_services() {
+    local services disabled service
+    preserve_booster_config /opt/booster/bin/script/boot
+    systemctl restart booster-daemon
+    wait_for_config
     services=$("${bdb[@]}" config get services --json)
     disabled=$(python3 -c '
 import json, sys
@@ -62,5 +47,5 @@ for service in services:
     # Applying saves the config; containerd rebuilds its live service list on restart.
     systemctl restart booster-daemon
     wait_for_config
-fi
-systemctl "$mode" --now joystick_ros2
+    systemctl disable --now joystick_ros2
+}

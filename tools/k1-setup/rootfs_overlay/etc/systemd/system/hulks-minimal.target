@@ -1,0 +1,22 @@
+# Experimental next-boot baseline. basic.target still brings in the host's
+# enabled timers, sockets and paths; this is not a strict service allowlist.
+[Unit]
+Description=HULKS experimental minimal boot
+Requires=basic.target
+After=basic.target
+
+# Host network, sessions and recovery consoles.
+Wants=NetworkManager.service systemd-resolved.service wpa_supplicant.service dbus.service chrony.service
+Wants=ssh.service systemd-logind.service systemd-user-sessions.service getty.target
+Wants=serial-getty@ttyTCU0.service serial-getty@ttyGS0.service nv-l4t-usb-device-mode.service
+
+# Keep the vendor launcher and its host audio/Bluetooth services intact.
+Wants=booster-daemon.service bluetooth.service sound.target alsa-restore.service
+
+# Keep fan and power policy, and preserve the observed camera and accelerator
+# services until their necessity is tested. nv-tee-supplicant is in sysinit.
+Wants=nvfancontrol.service nvpmodel.service nvargus-daemon.service
+Wants=nvphs.service nvs-service.service nvidia-pva-allowd.service
+
+# HULKS runtime prerequisites, not the HULK application itself.
+Wants=hulks-firewall.service zenohd.service zenoh-bridge-dds.service jetson-clocks-refresh.timer

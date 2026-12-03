@@ -9,7 +9,7 @@ use color_eyre::{
 use repository::{Repository, inspect_version::check_for_update};
 
 use aliveness::aliveness;
-use boosterize::boosterize;
+use boot::boot;
 use cargo::{build, cargo, check, clippy, install, nextest, run, test};
 use completions::completions;
 use game_branch::game_branch;
@@ -32,7 +32,7 @@ use upload::upload;
 use wifi::wifi;
 
 mod aliveness;
-mod boosterize;
+mod boot;
 mod cargo;
 mod completions;
 mod deploy_config;
@@ -51,6 +51,7 @@ mod power_off;
 mod pre_game;
 mod progress_indicator;
 mod reboot;
+mod robot_connection;
 mod sdk;
 mod shell;
 mod tensorrt_compile;
@@ -71,12 +72,12 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Boosterize Robots (enable booster services)
-    #[command(visible_alias = "boost")]
-    Boosterize(boosterize::Arguments),
     /// Get aliveness information from Robots
     #[command(visible_alias = "lebt")]
     Aliveness(aliveness::Arguments),
+    /// Inspect or select the boot default on robots
+    #[command(subcommand)]
+    Boot(boot::Arguments),
     /// Compile a local package and all of its dependencies
     #[command(visible_alias = "bau")]
     Build(cargo::Arguments<build::Arguments>),
@@ -98,10 +99,6 @@ enum Command {
     /// Install HULKs runtime environment on robots
     #[command(visible_alias = "gammastrahl")]
     Gammaray(gammaray::Arguments),
-
-    /// Enable, disable, or inspect overlay autostart on a robot
-    #[command(visible_alias = "überlegen")]
-    Overlay(gammaray::overlay::Arguments),
     /// Run Hydra neural-network latency benchmarks on a robot
     HydraBench(hydra_bench::Arguments),
     /// Control the HULK service
@@ -210,9 +207,9 @@ async fn main() -> Result<()> {
         Command::Aliveness(arguments) => aliveness(arguments, repository)
             .await
             .wrap_err("failed to execute aliveness command")?,
-        Command::Boosterize(arguments) => boosterize(arguments)
+        Command::Boot(arguments) => boot(arguments)
             .await
-            .wrap_err("failed to execute boosterize command")?,
+            .wrap_err("failed to execute boot command")?,
         Command::Build(arguments) => cargo(arguments, &repository?, &[] as &[&str])
             .await
             .wrap_err("failed to execute build command")?,
@@ -231,7 +228,6 @@ async fn main() -> Result<()> {
         Command::Gamebranch(arguments) => game_branch(arguments, &repository?)
             .await
             .wrap_err("failed to execute gamebranch command")?,
-        Command::Overlay(arguments) => gammaray::overlay::overlay(arguments).await?,
         Command::Gammaray(arguments) => gammaray(arguments, &repository?)
             .await
             .wrap_err("failed to execute gammaray command")?,

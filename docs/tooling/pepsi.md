@@ -20,8 +20,7 @@ Use `pregame` to assign player numbers, configure Wi-Fi, deploy, and restart HUL
 Use `postgame` to collect logs, shut down HULK, and disconnect Wi-Fi.
 To download logs without shutting down HULK, run `./pepsi log download ./logs 42`.
 
-On K1 robots, `gammaray` configures HULK and disables manufacturer controller programs; `boosterize` restores manufacturer control.
-See [Remote Control](remote_control.md) for setup, gamepad bindings, and restoration instructions.
+On K1 robots, [provision a fresh HULKs environment](#fresh-hulks-provisioning) with `gammaray` before the first upload. See [Remote Control](remote_control.md) for gamepad bindings and which Booster services are disabled.
 
 ## Workstation builds
 
@@ -66,6 +65,31 @@ Native builds use Cargo's `target` directory by default. Robot builds use `targe
 
 With `--no-build`, use the environment, profile, and target directory that produced the binary. Pepsi does not enter the SDK in this mode.
 
+## Fresh HULKs provisioning
+
+`gammaray` always creates a fresh writable layer and removes the old overlay and its data after the first reboot. Save anything needed first. It reboots twice. Do not reboot or reprovision the robot from another session while an operation is running. Robots with the old prototype overlay need manual preparation to a near-factory layout.
+
+Use a K1 with a stable, reachable IPv4 address and valid network configuration through both reboots. SSH credentials must work on the PRIMARY base, not just in the disposable overlay. If connectivity or credentials fail after boot selection changes, manual recovery may be needed. Root operations require working passwordless, noninteractive `sudo -n` with sudo input logging disabled on a standard factory K1 base. SSH uses configured keys/agents or the factory password. `--password-stdin` accepts one UTF-8 line; close producer input at EOF. See `./pepsi gammaray --help` for details. A custom password is for SSH and X5 derivation, not sudo prompts.
+
+### Provision and upload
+
+```sh
+./pepsi gammaray 192.168.10.102
+./pepsi upload 42
+```
+
+HULK is enabled by provisioning but is not uploaded; run `upload` separately. Use `--update-x5-file` to apply an optional X5 update. Changes to the external X5 persist across overlay replacement and boot selection.
+
+### Boot selection and recovery
+
+```sh
+./pepsi boot status 42
+./pepsi boot set-default primary 42 # or hulks
+./pepsi reboot 42
+```
+
+`set-default` changes the next boot only; `reboot` is a separate command. A failed provisioning does not roll back a published selection. The primary base may have a different address, and selecting it does not undo external X5 changes.
+
 ## Offline runtime installation
 
 Prepare on an internet-connected x86_64 Linux machine with Nix, curl, and `sha256sum`:
@@ -80,7 +104,7 @@ Bundles are stored in `$XDG_DATA_HOME/hulk/image/{version}`, defaulting to `~/.l
 To rebuild the same version, remove its cached bundle directory and run `--prepare` again.
 Failed preparation does not publish a partial bundle.
 
-Copy the entire printed bundle directory, then install it without internet access:
+Copy the entire printed bundle directory, then use it for [fresh provisioning](#fresh-hulks-provisioning) without internet access:
 
 ```sh
 ./pepsi gammaray 42 --bundle /path/to/runtime-bundle
@@ -91,40 +115,13 @@ Only install trusted bundles: signature checks are bypassed for this local impor
 Use `--jobs N` to limit compilation parallelism.
 Use `./pepsi gammaray --prepare --remote user@buildhost` to build through Nix over SSH and export the bundle directly to the local cache. With no host argument, `--remote` uses the host from `REMOTE_WORKSPACE` or `.REMOTE_WORKSPACE`. Avoid garbage-collecting the remote store during export.
 
-Gammaray installs the runtime and systemd services, not the HULK binary. Use `upload` separately. The runtime requires **L4T 36.4.3**; the robot supplies kernel drivers and Tegra libraries. TensorRT uses the Orin GPU, not DLA. After a runtime upgrade, regenerate the YOLO and VO engine caches on a robot without setting `LD_LIBRARY_PATH` or `LD_PRELOAD`, then verify GPU inference and clean shutdown.
+The robot supplies kernel drivers and Tegra libraries. TensorRT uses the Orin GPU, not DLA. After a runtime upgrade, regenerate the YOLO and VO engine caches on a robot without setting `LD_LIBRARY_PATH` or `LD_PRELOAD`, then verify GPU inference and clean shutdown.
 
 Uploaded binaries built with the robot SDK run directly and use libraries from the installed bundle. Set `HARDWARE_ID` when starting HULK manually.
 
 The active runtime lives at `/nix/var/nix/profiles/hulks`.
 The bundle installs the custom Zenoh DDS bridge, which can also be built separately with `nix build .#packages.aarch64-linux.zenoh-bridge-dds`.
 `hulks-firewall.service` loads `/etc/hulks.nft` at boot and blocks outbound UDP to destination port 9000.
-
-### Filesystem overlay
-
-Gammaray enables a persistent writable overlay and reboots if needed.
-Installing the bundle directly into the lower root is not supported.
-Overlay data is stored in `/var/lib/hulks-overlay` on the existing ext4 root and shares its available disk space.
-`--clean` clears existing overlay changes.
-
-Static files in `tools/k1-setup/rootfs_overlay/` mirror the robot filesystem. Keep credentials, robot-specific settings, and writable state out of this tree. Gammaray copies these files into the mounted overlay, replacing local edits at those paths without deleting unrelated files. Switching Nix profiles does not roll back the copied files.
-
-#### Boot selection
-
-```sh
-./pepsi overlay enable 42
-./pepsi overlay disable 42
-./pepsi overlay status 42 99
-```
-
-`enable` and `disable` select the root for the next reboot, and `status` reports both the active and next-boot roots.
-All three actions support multiple robots.
-`boosterize` restores manufacturer services and selects the lower root for the next boot.
-
-#### Requirements and system changes
-
-Overlay activation requires an ext4 root, a static `/bin/busybox`, and kernel OverlayFS support.
-The lower installation keeps the overlay boot scripts, data, and boot-target configuration, as well as passwordless sudo if Gammaray enabled it there.
-The bootloader and initramfs are unchanged.
 
 ## Aliveness
 
